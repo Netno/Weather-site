@@ -7,10 +7,15 @@ jobs:
   diag:
     runs-on: ubuntu-latest
     steps:
-      - name: Anropa live-endpoints
+      - name: Kolla driftsatt sida
         run: |
-          for p in "api/wu?e=current" "api/acurite" "api/wu?e=today"; do
-            echo "=== /$p"
-            curl -sS -m 30 -w '\nHTTP %{http_code}\n' "https://weather.rickmark.se/$p" | head -c 1500
-            echo
+          for u in "https://weather.rickmark.se/" "https://weather.rickmark.se/index.html"; do
+            echo "=== $u"
+            curl -sS -D - -o page.html "$u" | grep -i "age\|cache\|x-vercel\|etag\|last-mod"
+            grep -c "WU är primär källa" page.html || true
+            grep -o "charts.js?v=[0-9]*" page.html | head -1
           done
+          echo "=== api headers"
+          curl -sS -D - -o /dev/null "https://weather.rickmark.se/api/wu?e=current" | grep -i "age\|cache\|x-vercel"
+          echo "=== sw.js"
+          curl -sS "https://weather.rickmark.se/sw.js" | grep VERSION | head -1
