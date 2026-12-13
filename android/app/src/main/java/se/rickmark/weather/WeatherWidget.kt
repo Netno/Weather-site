@@ -18,15 +18,14 @@ import java.util.concurrent.TimeUnit
 class WeatherWidget : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        // Återställ 15-minutersjobbet om systemet rensat det (tvångsstopp,
+        // batterioptimering) — annars uppdateras widgeten bara var 30:e minut.
+        schedulePeriodic(context, ExistingPeriodicWorkPolicy.KEEP)
         refreshNow(context)
     }
 
     override fun onEnabled(context: Context) {
-        val work = PeriodicWorkRequestBuilder<WidgetUpdateWorker>(15, TimeUnit.MINUTES)
-            .setConstraints(net())
-            .build()
-        WorkManager.getInstance(context)
-            .enqueueUniquePeriodicWork("bramhult_widget_periodic", ExistingPeriodicWorkPolicy.UPDATE, work)
+        schedulePeriodic(context, ExistingPeriodicWorkPolicy.UPDATE)
         refreshNow(context)
     }
 
@@ -36,6 +35,14 @@ class WeatherWidget : AppWidgetProvider() {
 
     companion object {
         private fun net() = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+        private fun schedulePeriodic(context: Context, policy: ExistingPeriodicWorkPolicy) {
+            val work = PeriodicWorkRequestBuilder<WidgetUpdateWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(net())
+                .build()
+            WorkManager.getInstance(context)
+                .enqueueUniquePeriodicWork("bramhult_widget_periodic", policy, work)
+        }
 
         fun refreshNow(context: Context) {
             val work = OneTimeWorkRequestBuilder<WidgetUpdateWorker>().setConstraints(net()).build()

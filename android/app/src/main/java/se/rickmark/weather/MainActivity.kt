@@ -61,6 +61,26 @@ class MainActivity : AppCompatActivity() {
         intent.dataString?.let { web.loadUrl(it) } // öppna djuplänk medan appen redan är öppen
     }
 
+    private var pausedAt = 0L
+
+    override fun onPause() {
+        super.onPause()
+        pausedAt = System.currentTimeMillis()
+        web.onPause()
+        web.pauseTimers()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web.resumeTimers()
+        web.onResume()
+        // Sidans egna visibilitychange-hook triggas inte pålitligt i WebView —
+        // hämta färsk data direkt när man kommer tillbaka efter en stund.
+        if (pausedAt > 0 && System.currentTimeMillis() - pausedAt > 30_000) {
+            web.evaluateJavascript("window.bramhultRefresh && window.bramhultRefresh()", null)
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web.saveState(outState)
