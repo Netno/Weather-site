@@ -23,6 +23,10 @@ jobs:
 
       - name: Sätt upp Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Standardvärdet installerar paketet "tools", som inte finns längre
+          # (sdkmanager avbryter då) — paketen installeras i nästa steg.
+          packages: ""
 
       - name: Installera SDK-paket
         run: sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
