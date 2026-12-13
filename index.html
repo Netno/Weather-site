@@ -2423,7 +2423,18 @@ async function boot() {
   setInterval(loadForecast, 1_800_000); // prognosen uppdateras några ggr/dygn
   setInterval(loadPool, 120_000);        // pooldata ändras långsamt
   setInterval(renderSun, 60_000);        // solhöjden rör sig hela tiden
-  const refreshAll = () => { loadCurrent(); loadDayAndWeek(); loadForecast(); loadPool(); renderSun(); };
+  // Ny driftsättning? En flik/app som står öppen länge kör annars gammal kod
+  // för evigt (t.ex. gammal datakälla). Jämför sidans ETag och ladda om.
+  let pageTag = null;
+  const pageVersion = () => fetch("/", { method: "HEAD", cache: "no-store" })
+    .then(r => r.headers.get("etag")).catch(() => null);
+  pageVersion().then(t => { pageTag = t; });
+  const checkDeploy = async () => {
+    const t = await pageVersion();
+    if (t && pageTag && t !== pageTag) location.reload();
+  };
+  setInterval(checkDeploy, 600_000);
+  const refreshAll = () => { checkDeploy(); loadCurrent(); loadDayAndWeek(); loadForecast(); loadPool(); renderSun(); };
   // Android-appens WebView anropar denna när appen återupptas — visibilitychange
   // triggas inte pålitligt där.
   window.bramhultRefresh = refreshAll;
