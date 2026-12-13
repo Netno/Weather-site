@@ -1,0 +1,16 @@
+name: Diagnos live-API (tillfällig)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Anropa live-endpoints
+        run: |
+          for p in "api/wu?e=current" "api/acurite" "api/wu?e=today"; do
+            echo "=== /$p"
+            curl -sS -m 30 -w '\nHTTP %{http_code}\n' "https://weather.rickmark.se/$p" | head -c 1500
+            echo
+          done
