@@ -758,7 +758,7 @@ if(/BramhultApp/.test(navigator.userAgent))document.documentElement.classList.ad
 
 <script src="/assets/i18n.js?v=1"></script>
 <script src="/assets/i18n-live.js?v=2"></script>
-<script src="/assets/charts.js?v=9"></script>
+<script src="/assets/charts.js?v=10"></script>
 <script>
 "use strict";
 /* =============================================================================
@@ -857,8 +857,8 @@ function renderStatus() {
   if (!obs) { elS.textContent = tr("live.status.noContact"); dot.classList.add("stale"); return; }
   const ageMin = Math.round((Date.now() / 1000 - obs.epoch) / 60);
   const time = obs.obsTimeLocal.slice(11, 16);
-  // AcuRite är normalkällan; notera bara om vi tvingats falla tillbaka på WU
-  const via = state.currentSource === "wu" ? ' <span style="opacity:.7">· via WU</span>' : "";
+  // WU är normalkällan; notera bara om vi tvingats falla tillbaka på AcuRite
+  const via = state.currentSource === "acurite" ? ' <span style="opacity:.7">· via AcuRite</span>' : "";
   if (ageMin <= 20) {
     elS.innerHTML = tr("live.status.latest", { time }) + via;
     dot.classList.remove("stale");
@@ -1338,11 +1338,18 @@ async function buildRangeData() {
     // ur dashboarden. AcuRite är stationens källa och kräver ingen WU-nyckel.
     const archivePts = await collectAcuriteHourly(past);
     let pts = [...archivePts];
+    // Dygn som saknas i AcuRite-arkivet (dess moln tappar data) fylls ur
+    // WU-arkivet, som nattjobbet hämtar parallellt.
+    const haveAcu = new Set(archivePts.map(p => p.date));
+    if (past.some(d => !haveAcu.has(d))) {
+      const wuPts = await collectHourly(past);
+      pts.push(...wuPts.filter(p => !haveAcu.has(p.date)));
+    }
     // Gårdagen hinner inte alltid arkiveras innan man tittar på sidan på
     // morgonen — fyll den då med samma live dagsfil som "Idag" använder,
     // i stället för att lämna ett hål i grafen.
     const yesterdayIso = addDaysIso(today, -1);
-    if (past.includes(yesterdayIso) && !archivePts.some(p => p.date === yesterdayIso) && state.yesterday.length) {
+    if (past.includes(yesterdayIso) && !pts.some(p => p.date === yesterdayIso) && state.yesterday.length) {
       pts.push(...hourlyPtsFrom(state.yesterday, past.indexOf(yesterdayIso), yesterdayIso));
     }
     pts = [...pts, ...todayPtsHourly(past.length, today)];
@@ -1372,7 +1379,12 @@ async function buildRangeData() {
   }
 
   const days = await collectAcuriteDaily(past);
-  // Dygn som saknas i AcuRite-arkivet fylls från veckodatan (state.week)
+  // Dygn som saknas i AcuRite-arkivet fylls i första hand ur WU-arkivet …
+  if (days.some(d => !d.obs)) {
+    const wuDays = await collectDaily(past);
+    days.forEach((d, i) => { if (!d.obs && wuDays[i]?.obs) d.obs = wuDays[i].obs; });
+  }
+  // … och därefter från veckodatan (state.week)
   const weekByDate = new Map(state.week
     .filter(s => s?.metric && s.obsTimeLocal)
     .map(s => [s.obsTimeLocal.slice(0, 10), s]));
@@ -1796,18 +1808,17 @@ async function fetchAcurite() {
 
 async function loadCurrent() {
   let obs = null;
-  state.currentSource = "acurite";
-  // AcuRite är stationens egen källa (matar WU) och ligger på egen inloggning
-  const a = state.acuriteRaw ?? await fetchAcurite();
-  if (a) obs = acuriteToObs(a.atlas);
+  // WU är primär källa: AcuRites moln-API svarar inte pålitligt längre (kan
+  // svara "ok" med gammal data), medan stationen fortsätter mata WU.
+  try {
+    const data = await fetchJSON("/api/wu?e=current");
+    obs = data.observations?.[0];
+    if (obs) state.currentSource = "wu";
+  } catch (err) { console.warn("WU current:", err); }
 
   if (!obs) {
-    // AcuRite-inloggning nere → WU som reserv
-    try {
-      const data = await fetchJSON("/api/wu?e=current");
-      obs = data.observations?.[0];
-      if (obs) state.currentSource = "wu";
-    } catch (err) { console.warn("WU current (reserv):", err); }
+    const a = state.acuriteRaw ?? await fetchAcurite();
+    if (a) { obs = acuriteToObs(a.atlas); if (obs) state.currentSource = "acurite"; }
   }
 
   if (obs) { state.current = obs; showBanner(null); }
@@ -1820,29 +1831,41 @@ async function loadCurrent() {
 }
 
 async function loadDayAndWeek() {
-  let gotToday = false, gotWeek = false;
-  // AcuRite primär: dagens serie ur dashboarden, veckan ur dygnsaggregatet
-  state.acuriteRaw = await fetchAcurite();
-  if (state.acuriteRaw) {
-    const s = acuriteTodayToSeries(state.acuriteToday);
-    if (s.length) { state.today = s; gotToday = true; }
-    // Gårdagens live-serie — fyller 48h-/vecko-/månadsvyns glapp tills
-    // nattens arkivering (data/acurite/) hunnit ikapp.
-    state.yesterday = acuriteTodayToSeries(state.acuriteYesterday);
-    const w = await acuriteWeek();
-    if (w.length) { state.week = w; gotWeek = true; }
-  }
+  // WU primär för idag, veckan och gårdagen (gårdagen fyller 48h-/vecko-/
+  // månadsvyns glapp tills nattens arkivering hunnit ikapp). AcuRite hämtas
+  // parallellt bara för ljus/UV/blixt och som reserv — den får aldrig hålla
+  // uppe sidan om dess API hänger.
+  const warn = label => err => { console.warn(label, err); return null; };
+  const yIso = addDaysIso(todayIso(), -1);
+  const acuP = fetchAcurite();
+  const [t, w, y] = await Promise.all([
+    fetchJSON("/api/wu?e=today").catch(warn("WU today:")),
+    fetchJSON("/api/wu?e=week").catch(warn("WU week:")),
+    fetchJSON(`/api/wu?e=hourly&d=${yIso}`).catch(warn("WU igår:")),
+  ]);
+  const today = hourlySeries(t?.observations ?? []);
+  const week = (w?.summaries ?? w?.observations ?? []).map(o => o?.metric ? cleanDailyObs(o) : o);
+  const yesterday = hourlySeries(y?.observations ?? []);
+  if (today.length) state.today = today;
+  if (week.length) state.week = week;
+  if (yesterday.length) state.yesterday = yesterday;
 
-  if (!gotToday) {
-    try { const t = await fetchJSON("/api/wu?e=today"); const s = hourlySeries(t.observations ?? []); if (s.length) state.today = s; }
-    catch (err) { console.warn("WU today (reserv):", err); }
-  }
-  if (!gotWeek) {
-    try {
-      const w = await fetchJSON("/api/wu?e=week");
-      const wk = (w.summaries ?? w.observations ?? []).map(o => o?.metric ? cleanDailyObs(o) : o);
-      if (wk.length) state.week = wk;
-    } catch (err) { console.warn("WU week (reserv):", err); }
+  if (!today.length || !week.length || !yesterday.length) {
+    // WU saknade något — vänta in AcuRite och fyll luckorna därifrån
+    state.acuriteRaw = await acuP;
+    if (state.acuriteRaw) {
+      if (!today.length) { const s = acuriteTodayToSeries(state.acuriteToday); if (s.length) state.today = s; }
+      if (!yesterday.length) state.yesterday = acuriteTodayToSeries(state.acuriteYesterday);
+      if (!week.length) { const aw = await acuriteWeek(); if (aw.length) state.week = aw; }
+    }
+  } else {
+    // Ljus/UV-graferna och blixträknaren ritas om när AcuRite väl svarar
+    acuP.then(a => {
+      if (!a) return;
+      state.acuriteRaw = a;
+      renderCharts(); renderAcuriteExtras();
+      heroLux = state.acurite?.lux ?? null; setHeroScene();
+    });
   }
 
   await buildPressureSeries();

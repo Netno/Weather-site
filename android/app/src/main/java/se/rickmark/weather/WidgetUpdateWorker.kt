@@ -51,34 +51,39 @@ class WidgetUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
 
     private fun fetch(): Wx {
         val wx = Wx()
-        // AcuRite (primär)
+        // WU (primär) — AcuRites moln-API svarar inte pålitligt längre
+        try {
+            val w = JSONObject(httpGet("$BASE/api/wu?e=current"))
+            val obs = w.optJSONArray("observations")?.optJSONObject(0)
+            if (obs != null) {
+                val m = obs.getJSONObject("metric")
+                val t = m.dbl("temp")
+                wx.temp = t; wx.wind = m.dbl("windSpeed"); wx.wnow = m.dbl("windGust")
+                wx.windDir = obs.dbl("winddir")?.roundToInt(); wx.rain = m.dbl("precipTotal")
+                wx.hum = obs.dbl("humidity"); wx.uv = obs.dbl("uv")
+                wx.feels = (if (t != null && t < 20) m.dbl("windChill") else m.dbl("heatIndex")) ?: t
+                wx.dew = m.dbl("dewpt")
+                wx.press = seaLevel(m.dbl("pressure"), t) // WU ger stationstryck
+                // Solinstrålning (W/m²) → ungefärlig lux, om AcuRites ljusgivare inte svarar
+                wx.lux = obs.dbl("solarRadiation")?.times(120)
+            }
+        } catch (_: Exception) { }
+        // AcuRite: ljus och blixtar som WU saknar, samt reserv för grunddata
         try {
             val a = JSONObject(httpGet("$BASE/api/acurite"))
             if (a.optString("status") == "ok") {
                 val atlas = a.getJSONObject("atlas")
-                val c = atlas.getJSONObject("current")
-                wx.temp = c.dbl("temp"); wx.wind = c.dbl("windAvg") ?: c.dbl("windNow")
-                wx.wnow = c.dbl("windNow"); wx.windDir = c.dbl("windDir")?.roundToInt()
-                wx.rain = c.dbl("rainToday"); wx.hum = c.dbl("humidity")
-                wx.uv = atlas.dbl("uv"); wx.lux = atlas.dbl("lux")
+                atlas.dbl("lux")?.let { wx.lux = it }
                 wx.strikes = atlas.optJSONObject("lightning")?.dbl("dailyStrikes")?.roundToInt() ?: 0
-                wx.feels = c.dbl("feelsLike"); wx.dew = c.dbl("dewpt"); wx.press = c.dbl("pressureSL")
+                if (wx.temp == null) {
+                    val c = atlas.getJSONObject("current")
+                    wx.temp = c.dbl("temp"); wx.wind = c.dbl("windAvg") ?: c.dbl("windNow")
+                    wx.wnow = c.dbl("windNow"); wx.windDir = c.dbl("windDir")?.roundToInt()
+                    wx.rain = c.dbl("rainToday"); wx.hum = c.dbl("humidity"); wx.uv = atlas.dbl("uv")
+                    wx.feels = c.dbl("feelsLike"); wx.dew = c.dbl("dewpt"); wx.press = c.dbl("pressureSL")
+                }
             }
         } catch (_: Exception) { }
-        // WU-reserv om AcuRite saknas
-        if (wx.temp == null) {
-            try {
-                val w = JSONObject(httpGet("$BASE/api/wu?e=current"))
-                val obs = w.optJSONArray("observations")?.optJSONObject(0)
-                if (obs != null) {
-                    val m = obs.getJSONObject("metric")
-                    wx.temp = m.dbl("temp"); wx.wind = m.dbl("windSpeed"); wx.wnow = m.dbl("windGust")
-                    wx.windDir = obs.dbl("winddir")?.roundToInt(); wx.rain = m.dbl("precipTotal")
-                    wx.hum = obs.dbl("humidity"); wx.uv = obs.dbl("uv")
-                    wx.feels = m.dbl("temp"); wx.dew = m.dbl("dewpt"); wx.press = m.dbl("pressure")
-                }
-            } catch (_: Exception) { }
-        }
         // SMHI-prognos + aktuell väderkod
         try {
             val s = JSONObject(httpGet("$BASE/api/smhi"))
@@ -204,6 +209,12 @@ class WidgetUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
+    private fun seaLevel(p: Double?, tC: Double?): Double? {
+        if (p == null) return null
+        val t = tC ?: 10.0
+        return p * Math.pow(1 - (0.0065 * ELEV) / (t + 0.0065 * ELEV + 273.15), -5.257)
+    }
+
     private fun f(v: Double?, dec: Int): String =
         if (v == null || v.isNaN()) "–" else String.format(Locale("sv", "SE"), "%.${dec}f", v)
 
@@ -283,6 +294,7 @@ class WidgetUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
         private const val BASE = "https://weather.rickmark.se"
         private const val LAT = 57.7216
         private const val LON = 13.01
+        private const val ELEV = 209.1 // stationens höjd (m) — samma som webbens havsnivåomräkning
         private const val RAD = PI / 180.0
         private val DIRS = arrayOf("N","NNO","NO","ONO","O","OSO","SO","SSO","S","SSV","SV","VSV","V","VNV","NV","NNV")
         private val DAY_NAMES = arrayOf("Sön","Mån","Tis","Ons","Tor","Fre","Lör")

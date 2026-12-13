@@ -266,7 +266,9 @@ async function collectAcuriteHourly(dates) {
     const day = data[date.slice(0, 7)]?.[date];
     if (!day) return;
     for (const p of acuriteDayPts(day)) {
-      if (p.temp != null) pts.push({ ...p, x: di * 24 + p.h, date });
+      // acuriteDayPts ger stationstryck; periodgraferna (och WU-arkivets
+      // punkter) använder havsnivåtryck
+      if (p.temp != null) pts.push({ ...p, pressure: p.pressure != null ? seaLevel(p.pressure, p.temp) : null, x: di * 24 + p.h, date });
     }
   });
   return pts;
