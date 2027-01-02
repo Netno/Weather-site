@@ -1,0 +1,43 @@
+{
+ "2027-01-01": {
+  "stationID": "IBRMHULT2",
+  "tz": "Europe/Stockholm",
+  "obsTimeUtc": "2027-01-01T22:59:45Z",
+  "obsTimeLocal": "2027-01-01 23:59:45",
+  "epoch": 1798844385,
+  "lat": 57.721607,
+  "lon": 13.005132,
+  "solarRadiationHigh": null,
+  "uvHigh": 1,
+  "winddirAvg": 165,
+  "humidityHigh": 100,
+  "humidityLow": 100,
+  "humidityAvg": 100,
+  "qcStatus": -1,
+  "metric": {
+   "tempHigh": 1.7,
+   "tempLow": 0,
+   "tempAvg": 1,
+   "windspeedHigh": 8,
+   "windspeedLow": 0,
+   "windspeedAvg": 1.3,
+   "windgustHigh": 8,
+   "windgustLow": 0,
+   "windgustAvg": 2.4,
+   "dewptHigh": 1.7,
+   "dewptLow": 0,
+   "dewptAvg": 1,
+   "windchillHigh": 1.7,
+   "windchillLow": -1.7,
+   "windchillAvg": 0.9,
+   "heatindexHigh": 1.7,
+   "heatindexLow": 0,
+   "heatindexAvg": 1,
+   "pressureMax": 963.43,
+   "pressureMin": 961.73,
+   "pressureTrend": -0.01,
+   "precipRate": 0.76,
+   "precipTotal": 2.03
+  }
+ }
+}
